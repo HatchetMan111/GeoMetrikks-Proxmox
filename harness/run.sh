@@ -671,7 +671,9 @@ run_installer() {
       HARNESS_STATE="$HS" HOME=/root TERM=dumb LANG=C.UTF-8 \
       GEOMETRIKKS_LOG_FILE="$CUR_DIR/installer.log" \
       bash "$SCRIPT" "$@" < /dev/null > "$CUR_DIR/out.log" 2>&1 )
-  echo "$?"
+  local ec=$?
+  /bin/sleep 0.15   # tee-Prozess des Installers auslaufen lassen (Log-Race)
+  echo "$ec"
 }
 run_installer_env() {
   local envs="$1"; shift
@@ -681,14 +683,18 @@ run_installer_env() {
       HARNESS_STATE="$HS" HOME=/root TERM=dumb LANG=C.UTF-8 \
       GEOMETRIKKS_LOG_FILE="$CUR_DIR/installer.log" "${ev[@]}" \
       bash "$SCRIPT" "$@" < /dev/null > "$CUR_DIR/out.log" 2>&1 )
-  echo "$?"
+  local ec=$?
+  /bin/sleep 0.15
+  echo "$ec"
 }
 run_installer_bash_c() {
   ( unshare -r env -i PATH="$HOSTBIN:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
       HARNESS_STATE="$HS" HOME=/root TERM=dumb LANG=C.UTF-8 \
       GEOMETRIKKS_LOG_FILE="$CUR_DIR/installer.log" \
       bash -c "$(cat "$SCRIPT")" "$@" < /dev/null > "$CUR_DIR/out.log" 2>&1 )
-  echo "$?"
+  local ec=$?
+  /bin/sleep 0.15
+  echo "$ec"
 }
 
 ENV_MOCK="$MK/opt/geometrikks/.env"
