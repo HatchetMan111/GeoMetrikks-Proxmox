@@ -4,6 +4,15 @@ Ein-Klick-Installer (LXC, Community-Scripts-Stil) für **[GeoMetrikks](https://g
 
 Die App läuft als offizieller **Docker-Compose-Stack** aus zwei Containern: `ghcr.io/gilbn/geometrikks:<version>` (Python/Litestar + React/MapLibre, Port **8000**) und `timescale/timescaledb-ha:pg18` (PostgreSQL 18 + TimescaleDB + PostGIS). Der Installer legt einen unprivilegierten Debian-13-LXC an, installiert Docker CE, lädt das **offizielle Upstream-Compose** (App-Image gepinnt auf das letzte stabile Release, Fallback `0.29.1`), schreibt eine `.env` und startet den Stack über eine systemd-Unit.
 
+![Vorschaubild der Web-UI von GeoMetrikks](docs/preview.png)
+
+<details>
+<summary>Mobile Ansicht (390 × 844)</summary>
+
+![Mobile Ansicht von GeoMetrikks](docs/preview-mobile.png)
+
+</details>
+
 > **Wichtig:** GeoMetrikks ist ein *Log-Analyse*-Dienst – ohne Logquelle (Reverse Proxy oder Loki) bleibt das Dashboard leer. Und ohne **MaxMind-GeoLite2-Keys** (kostenloses Konto) bleibt die App im „Degraded"-Modus und nimmt keine Requests auf. Der Installer kann beides direkt mitkonfigurieren (siehe Optionen) oder später per `--update` nachtragen.
 
 ## Installation (One-Liner)
@@ -111,10 +120,10 @@ Alternativ eigene `.mmdb`-Dateien (z. B. `geoipupdate`) in das Docker-Volume `ge
 
 ## PWA / Mobile / HTTPS
 
-Die Upstream-Web-UI bringt PWA-Bausteine mit (Manifest `/manifest.webmanifest`, Icons 192/512/maskable, `apple-touch-icon`, Service Worker via `vite-plugin-pwa`, responsive Layout inkl. Phone-Ansichten).
+Die Upstream-Web-UI bringt PWA-Bausteine mit: Manifest `/static/manifest.webmanifest` (per JS als `<link rel="manifest">` injiziert), Icons 192/512/maskable, `apple-touch-icon` 180×180, `theme-color`, `viewport-fit=cover`, Service Worker `/sw.js` (Workbox via `vite-plugin-pwa`, `autoUpdate`), responsive Layout inkl. Phone-Ansichten.
 - **LAN-HTTP** (`http://<CT-IP>:8000`): UI und Login funktionieren; Manifest/Icons werden ausgeliefert. Service Worker und Install-Prompt brauchen einen Secure Context (HTTPS oder `localhost`).
 - **HTTPS-Betrieb:** hinter nginx/Traefik/Caddy mit `APP_SESSION_SECURE=true`, `APP_TRUSTED_PROXIES=<Proxy-IP/CIDR>` und WebSocket-Forwarding für `/ws/live`, `/ws/crowdsec`, `/ws/logs` (Beispiele in der [Upstream-Doku – Reverse proxy](https://geometrikks.dev/docs/operate/reverse-proxy/)). Erst HTTPS aktivieren, dann `APP_SESSION_SECURE=true` setzen.
-- **Offline:** GeoMetrikks ist online-only (Live-Traffic-Dashboard, Login, Karte von CARTO). Ohne Netz zeigt die PWA-Shell eine Offline-Meldung; Logs/Analytics benötigen den Server.
+- **Offline:** GeoMetrikks ist online-only (Live-Traffic-Dashboard, Login, Karte von CARTO). Ist der Service Worker aktiv (zweiter Besuch bzw. nach Reload, nur HTTPS/localhost), zeigt ein Offline-Reload die App-Shell mit Banner „Offline – live data is unavailable. Content will refresh when the connection returns.“; Logs/Analytics brauchen den Server. Live-Daten sind nie im Cache.
 
 ## Bekannte Stolpersteine
 
@@ -133,4 +142,17 @@ Vor der Installation Backup/Snapshot der bestehenden CTs/VMs bzw. der PVE-Konfig
 
 ## Live-Nachweis
 
-_(wird nach dem Live-Test auf ProxSmartHome ergänzt)_
+**Real auf Proxmox VE 9.1.1 getestet (2026-12-29, ProxSmartHome 10.120.1.11, Kernel 6.17.2-2-pve, Installer-Commit `f8b90ea`):**
+
+- **Frischer Install über den veröffentlichten One-Liner** (`raw.githubusercontent.com/HatchetMan111/GeoMetrikks-Proxmox/main/install/geometrikks.sh`, Raw 200, SHA-256 lokal == remote) → **Exit 0**
+- CT **135** `geometrikks` @ **10.120.1.148:8000**, unprivileged, `onboot: 1`, `features: nesting=1,keyctl=1`, `rootfs: local:135/vm-135-disk-0.raw,size=16G` (Storage automatisch `local`, weil die Thin-Pool-Reserve-Regel auf `local-lvm` griff), 2 vCPU / 4096 MB RAM
+- `systemctl is-active geometrikks` = `active`; `GET /health` = `200`; Login-API `POST /api/v1/auth/login` = `200`; `docker compose ps`: `app` + `timescale_db` beide `healthy`
+- **Reboot-Test** (`pct reboot 135`): nach 18 s wieder `active` + `GET /health` = `200`, IP unverändert `10.120.1.148`
+- **Update-Test** (derselbe veröffentlichte One-Liner mit `-- --update --id 135`): **Exit 0**, `.env`-SHA-256 vorher == nachher (`fa0a04e0…`), Docker-Volumes `geometrikks_timescale_data` + `geometrikks_geoip_data` erhalten, `*.bak`-Dateien angelegt, `app`/`timescale_db` wieder `healthy`, Health 200
+- **Status-Test** (`-- --status --id 135`): Exit 0 – running, Service active, HTTP 200, Version 0.29.1
+- **Funktionsnachweis Log→Geo→DB→UI:** ohne GeoLite2 meldet die App erwartungsgemäß „Cannot start ingestion: no usable GeoIP2 City database" (Degraded). Mit den **offiziellen MaxMind-Testdatenbanken** (`GeoLite2-City-Test.mmdb` / `GeoLite2-ASN-Test.mmdb` aus `maxmind/MaxMind-DB`, in das Volume `geometrikks_geoip_data` kopiert) und 25 synthetischen nginx-Access-Log-Zeilen in `/var/log/access/access.log` ingestiert: `access_logs=25`, `geo_events=25`, `geo_locations=4`; UI zeigt 25 Requests, UK 40 %, CN 20 %, SE 20 %, US 20 %. (Zum echten Betrieb MaxMind-Keys per `--update --maxmind-user … --maxmind-key … --carto-key …` setzen; die App lädt dann echte GeoLite2-DBs und überschreibt die Testdateien.)
+- **UI-/PWA-Check** (`harness/ui_check.py`, Playwright/Chromium): **70 grün, 0 Probleme, 22 Upstream-Hinweise** – Mobile 320/360/375/390/414/430 px, Tablet 768, Desktop 1024/1280/1440/1920 px inkl. `/map` und Login-Seite: kein horizontaler Overflow, scrollX 0, keine Überläufer; PWA: Manifest-Link, Manifest-Felder (`name`, `short_name`, `start_url`, `display: standalone`, `theme_color`, `background_color`), Icons 192/512/maskable + `apple-touch-icon` 180×180 (HTTP 200), `viewport-fit=cover`, `theme-color`, `/sw.js` 200; Browser-Konsole/Netzwerk: 0 Fehler/404. Upstream-Hinweise: kompakte Touch-Ziele der Upstream-UI (Sidebar-Links 17–19 px, Login-Felder 36 px hoch).
+- **Offline-Test** (SSH-Tunnel `localhost:18000` → CT 135:8000, Secure Context): Service Worker aktiv, nach Online-Reload kontrolliert er die Seite (`app-shell`-Cache); offline Reload zeigt App-Shell + Banner „Offline – live data is unavailable. Content will refresh when the connection returns." (online-only; keine Live-Daten im Cache).
+- **Vorschaubilder:** `docs/preview.png` (1440×900) und `docs/preview-mobile.png` (390×844) – echte Live-UI mit den Test-Daten.
+- **Mock-Harness:** `bash harness/run.sh` → **265/265 Assertions grün** (Install, Optionen, Storage-/Template-Fälle, One-Liner-Formen, Update, Status, Uninstall, `--force`, Fehlerkette, Login-/Health-Fehler).
+- **Nicht live getestet:** `--log-dir`-Bind-Mount und Loki-Modus (auf ProxSmartHome läuft kein Reverse Proxy; beides im Harness abgedeckt), `--uninstall` live (CT 135 bleibt als Instanz stehen; im Harness getestet).
